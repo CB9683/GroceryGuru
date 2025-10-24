@@ -1,0 +1,20 @@
+name: groceryguru-dev
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pre-commit
+  - pytest
+  - pytest-asyncio
+  - jinja2
+  - typer
+  - rich
+  - httpx
+  - pydantic
+  - black
+  - ruff
+  - mypy
+  - pip:
+      - codecov

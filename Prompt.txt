@@ -1,0 +1,319 @@
+Prompt for Codex (build the iOS Grocery App)
+
+You are a senior iOS architect.
+Generate a production-grade SwiftUI iOS app called GroceryGuru that helps Australian users build and optimise grocery lists across Woolworths and Coles with price comparisons, brand/generic decisions, location awareness, sharable lists, and a learn-from-history assistant (LLM optional/on-device first).
+
+Requirements (must implement)
+1) App architecture & tech
+
+Language: Swift 5.9+, iOS 16+ (SwiftUI, Combine, async/await).
+
+Architecture: MVVM + Clean (Feature modules, UseCases, Repositories, DataProviders).
+
+Persistence: Core Data (or SQLite via CoreData), plus CloudKit for free syncing and list sharing.
+
+Networking: URLSession, structured concurrency, robust decoding, retry/backoff, offline cache.
+
+Location: CoreLocation (with user permission flow).
+
+Voice input: wire a placeholder “VoiceCaptureView” (button/UI + callback). Logic is a stub for later Whisper integration.
+
+LLM: define a protocol LLMProvider with a default LocalLLMProvider stub (rule-based). Do not hard-wire any paid API keys.
+
+2) Core features
+
+Create & edit a Grocery List with line items:
+
+Each item can be: (a) Generic request (e.g., “tomato sauce”), or (b) Specific brand/product.
+
+For Generic: auto-pick cheapest equivalent among store home brands and major generics at Woolworths and Coles (later: Harris Farm, IGA, ALDI).
+
+Allow user overrides at any time.
+
+Price comparison outputs:
+
+Specific Grocery List with line-item prices per store.
+
+Comparison summary:
+
+Cost if buying all at Coles
+
+Cost if buying all at Woolworths
+
+Cost if buying across both for minimum total (split-store plan, include store subtotals).
+
+Input modes (user-selectable):
+
+“Cheapest” (optimise total, split across both markets as needed)
+
+“Both markets to get the cheapest price” (force split-store optimisation)
+
+“The market where I get all products on the list” (single-store optimisation; choose cheapest single store)
+
+“Simple grocery list” (no optimisation, just list & manual prices if available)
+
+Location:
+
+Use current location by default; allow manual postcode/suburb override.
+
+Rewards integration (stubs):
+
+Woolworths Everyday Rewards and Coles flybuys fields in Settings (membership numbers only; no auth yet).
+
+Pricing layer exposes hooks for reward multipliers or member-only prices (logic TBD).
+
+Learning capability:
+
+Track user edits, brand overrides, frequently added items.
+
+PreferenceEngine suggests default brands/sizes next time; increment confidence with use.
+
+Sharing:
+
+Share lists via CloudKit share and a plain deep link export (read-only import for non-iCloud users).
+
+Real-time collaborative edits via CloudKit when shared.
+
+3) Data & pricing layer (clean seams)
+
+Define a PriceProvider protocol:
+
+protocol PriceProvider {
+    func searchProducts(query: String, location: LocationHint) async throws -> [Product]
+    func fetchPrices(productIDs: [ProductID], location: LocationHint) async throws -> [PriceQuote]
+    var store: GroceryStore { get }
+}
+
+
+Implement mock providers:
+
+WoolworthsMockProvider, ColesMockProvider returning realistic product/price data for development.
+
+Implement adapters with clear TODOs (disabled by default, compile-time flags):
+
+WoolworthsAPIProvider and ColesAPIProvider (methods, endpoints TBD; include rate-limit handling, user-agent, compliance notes).
+
+Adapters must accept a LocationHint (lat/long/postcode) to fetch local prices.
+
+Products & prices:
+
+struct Product: Identifiable, Codable {
+    var id: ProductID
+    var name: String
+    var brand: String?        // nil for store generic
+    var size: String?         // e.g. "500g"
+    var isGeneric: Bool
+    var store: GroceryStore
+    var barcode: String?
+}
+
+struct PriceQuote: Codable {
+    var productID: ProductID
+    var store: GroceryStore
+    var unitPrice: Decimal
+    var pricePerUnit: Decimal? // e.g. $/100g
+    var promotion: Promotion?
+    var availability: Availability // in-stock, low-stock, oos
+}
+
+
+Add normalisation helpers to map user text like “tomato sauce” → generic class (e.g., pantry/sauce/tomato) and candidates per store (home brand, cheapest non-brand).
+
+4) Optimisation logic
+
+Create OptimisationEngine with strategies:
+
+CheapestSplitAcrossStores
+
+CheapestSingleStore(store: .coles|.woolworths|.autoPickCheapest)
+
+SimpleNoOptimisation
+
+Engine inputs: GroceryList, LocationHint, available PriceProviders.
+
+Engine outputs: OptimisedCart with line items, chosen store per line item, substitutions chosen for generics, subtotal per store, total, and a “store-hop” plan if split.
+
+5) LLM interface (assistant for low-friction creation)
+
+LLMProvider protocol:
+
+protocol LLMProvider {
+    func parseFreeformList(_ utterance: String) async throws -> [ParsedItem] // quantity, product, brand?, size?
+    func suggestSubstitutions(for item: ParsedItem, catalogue: [Product]) async throws -> [Product]
+    func learn(from userAction: LearningEvent) async
+}
+
+
+Default LocalLLMProvider: rule-based heuristics (regexes + dictionaries) so the app works with no external costs.
+
+Include extension points to later swap in on-device models (e.g., Core ML / mlc-llm / llama.cpp).
+
+Provide a Voice to Text stub: VoiceCaptureView returns a raw string to LLMAssistantViewModel.parse().
+
+6) UI/UX (SwiftUI)
+
+Tab structure: Lists, Compare, Assistant, Settings.
+
+Lists:
+
+Create/edit list; add item (text field + “Add” + “Generic/Specific” toggle).
+
+For generics, show auto-selected cheapest candidate with “Change” letting users pick a different product/size.
+
+Swipe actions: mark purchased, duplicate, delete.
+
+Compare:
+
+Run optimisation (based on selected Input mode).
+
+Show 3 cards: All at Coles, All at Woolworths, Best Split with totals and savings.
+
+Tapping a card shows detailed breakdown with per-item prices and store assignment.
+
+Assistant:
+
+Large mic button (stub) + text box.
+
+“Make me a list for veggie pasta dinner for 4” → parse → prefill editable draft → Confirm.
+
+Settings:
+
+Location: “Use current” (toggle) + manual postcode.
+
+Rewards: Woolworths Everyday Rewards #, flybuys # (string validation only).
+
+Learning: toggle “Auto-apply learned preferences” + “Reset learning”.
+
+Data: Export/Import lists (JSON).
+
+About/Privacy.
+
+7) Sharing
+
+CloudKit schema:
+
+CKGroceryList (id, owner, createdAt, title)
+
+CKGroceryItem (listRef, name, brand?, isGeneric, quantity, preferredStore?, lastPrice?, learnedPreferenceScore)
+
+Implement:
+
+“Share list” (CloudKit share sheet).
+
+“Copy share link” (universal link with encoded list payload for non-iCloud users → import as copy).
+
+8) Learning & privacy
+
+PreferenceEngine stores anonymised, on-device signals:
+
+counts of brand overrides, sizes, stores chosen after optimisation, last purchased.
+
+decay old preferences over time.
+
+No PII leaves the device; rewards numbers are stored securely in Keychain.
+
+9) Acceptance criteria
+
+Can create a list with generic and specific items.
+
+Tapping “Optimise” yields:
+
+A filled list with selected cheapest generics (from mock data).
+
+Correct totals for: all Coles, all Woolworths, and split.
+
+Location override changes which stores are considered “nearby” (use mock distance).
+
+Lists sync via CloudKit across devices; sharing works.
+
+Assistant can turn a free-form sentence into list items using the LocalLLMProvider (rule-based, no paid calls).
+
+Clean interfaces for plugging real store APIs later.
+
+10) Project structure (generate files & scaffolds)
+GroceryGuru/
+  App/
+    GroceryGuruApp.swift
+  Core/
+    Models/ (Product.swift, PriceQuote.swift, GroceryList.swift, GroceryItem.swift, Enums.swift)
+    Persistence/ (CoreDataStack.swift, Repositories/*)
+    Location/ (LocationManager.swift, LocationHint.swift)
+    Pricing/
+      PriceProvider.swift
+      Providers/
+        WoolworthsMockProvider.swift
+        ColesMockProvider.swift
+        // WoolworthsAPIProvider.swift (TBD)
+        // ColesAPIProvider.swift (TBD)
+    Optimisation/
+      OptimisationEngine.swift
+      Strategies/*.swift
+    Learning/
+      PreferenceEngine.swift
+      LearningEvents.swift
+    LLM/
+      LLMProvider.swift
+      LocalLLMProvider.swift
+    Sharing/
+      CloudKitManager.swift
+      DeepLinking.swift
+  Features/
+    Lists/
+      ListView.swift
+      EditItemView.swift
+      ListsViewModel.swift
+    Compare/
+      CompareView.swift
+      CompareViewModel.swift
+    Assistant/
+      AssistantView.swift
+      VoiceCaptureView.swift
+      AssistantViewModel.swift
+    Settings/
+      SettingsView.swift
+      SettingsViewModel.swift
+  Utilities/
+    Networking/
+      HTTPClient.swift
+      RequestBuilder.swift
+    UIComponents/
+      PriceTag.swift
+      StoreBadge.swift
+      LoadingStateView.swift
+  Tests/
+    Unit/
+      OptimisationEngineTests.swift
+      PriceProviderTests.swift
+      LocalLLMProviderTests.swift
+    UI/
+      SnapshotTests.swift
+
+11) Sample data & flows
+
+Seed mock catalogues (JSON) for both stores with:
+
+Multiple tomato sauces (home brand vs branded, sizes, promos).
+
+Milk, bread, pasta, veggies, fruit, cleaning staples.
+
+Provide a Preview environment where:
+
+Typing “tomato sauce” as generic auto-selects “Woolworths Essentials Tomato Sauce 500ml” if cheapest; user can swap to “Coles Tomato Sauce 500ml”.
+
+“Cheapest” mode splits across stores when there’s material savings.
+
+“Single store (auto)” chooses the store with the lower total.
+
+12) Compliance & TODOs
+
+Add a README that explains:
+
+Mock data source and how to later wire real APIs.
+
+Legal/compliance considerations for scraping or unofficial APIs.
+
+How to plug in on-device LLMs (Core ML / mlc-llm) without API costs.
+
+Inline // TODO: markers where external APIs or voice models would go.
+
+Generate all code files, stubs, sample JSON, preview providers, and tests. Make sure it builds and runs with the mock providers enabled by default.
